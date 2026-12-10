@@ -9,6 +9,12 @@
  *   onStartup        — fired once after all commands & plugins are discovered
  *   onBeforeExecute  — fired before every command execution
  *   onAfterExecute   — fired after every command execution (receives result)
+ *
+ * Hook failures are isolated and never block execution, with one opt-in
+ * exception: an onBeforeExecute handler may throw an error carrying
+ * `vetoExecution: true` to refuse the command (e.g. a local rate limiter or a
+ * denylist). That error propagates to the caller unchanged and the command
+ * does not run.
  */
 
 import { log } from './logger.js';
@@ -18,6 +24,10 @@ export type HookName = 'onStartup' | 'onBeforeExecute' | 'onAfterExecute';
 export interface HookContext {
   /** Command name: "site/name", "browser/<action>" (including nested actions), or "__startup__". */
   command: string;
+  /** Site of the command (e.g. "xiaohongshu"); absent for startup. */
+  site?: string;
+  /** Declared access of the command ("read" | "write"), when known. */
+  access?: string;
   /** Coerced and validated arguments */
   args: Record<string, unknown>;
   /** Epoch ms when command execution started. */
@@ -66,9 +76,15 @@ export function onAfterExecute(fn: HookFn): void {
 
 // ── Emit API (used internally by opencli core) ─────────────────────────────
 
+/** True when an onBeforeExecute handler asked to refuse the command. */
+export function isExecutionVeto(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { vetoExecution?: unknown }).vetoExecution === true;
+}
+
 /**
  * Trigger all registered handlers for a hook.
- * Each handler is wrapped in try/catch — a failing hook never blocks command execution.
+ * Each handler is wrapped in try/catch — a failing hook never blocks command execution,
+ * except an onBeforeExecute veto (see isExecutionVeto), which is rethrown.
  */
 export async function emitHook(name: HookName, ctx: HookContext, result?: unknown): Promise<void> {
   const handlers = _hooks.get(name);
@@ -78,6 +94,7 @@ export async function emitHook(name: HookName, ctx: HookContext, result?: unknow
     try {
       await fn(ctx, result);
     } catch (err) {
+      if (name === 'onBeforeExecute' && isExecutionVeto(err)) throw err;
       log.warn(`Hook ${name} handler failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }

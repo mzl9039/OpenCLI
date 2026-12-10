@@ -1206,3 +1206,34 @@ describe('executeCommand — site slot pool (OPENCLI_SITE_SLOTS)', () => {
     expect(acquireSpy).toHaveBeenCalledWith(expect.objectContaining({ poolSize: 1, minIntervalMs: 2000, maxIntervalMs: 2000 }));
   });
 });
+
+describe('executeCommand — onBeforeExecute veto', () => {
+  it('a vetoing hook stops the command and sees site/access', async () => {
+    const func = vi.fn(async () => [{ ok: true }]);
+    const cmd = cli({
+      site: 'test-veto', name: 'guarded', access: 'write',
+      description: 'veto test', browser: false, strategy: Strategy.PUBLIC, func,
+    });
+    const seen: Array<[unknown, unknown]> = [];
+    onBeforeExecute((ctx) => {
+      seen.push([ctx.site, ctx.access]);
+      throw Object.assign(new ArgumentError('refused by local policy'), { vetoExecution: true });
+    });
+
+    await expect(executeCommand(cmd, {})).rejects.toThrow('refused by local policy');
+    expect(func).not.toHaveBeenCalled();
+    expect(seen).toEqual([['test-veto', 'write']]);
+  });
+
+  it('a hook that throws without the veto flag does not stop the command', async () => {
+    const func = vi.fn(async () => [{ ok: true }]);
+    const cmd = cli({
+      site: 'test-veto', name: 'unguarded', access: 'read',
+      description: 'non-veto test', browser: false, strategy: Strategy.PUBLIC, func,
+    });
+    onBeforeExecute(() => { throw new Error('ordinary hook failure'); });
+
+    await expect(executeCommand(cmd, {})).resolves.toEqual([{ ok: true }]);
+    expect(func).toHaveBeenCalledTimes(1);
+  });
+});

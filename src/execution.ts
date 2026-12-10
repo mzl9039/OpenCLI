@@ -246,6 +246,8 @@ export async function executeCommand(
 
   const hookCtx: HookContext = {
     command: fullName(cmd),
+    site: cmd.site,
+    access: cmd.access,
     args: kwargs,
     startedAt: Date.now(),
   };

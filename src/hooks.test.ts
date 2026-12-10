@@ -98,6 +98,29 @@ describe('hook error isolation', () => {
   });
 });
 
+describe('onBeforeExecute veto', () => {
+  it('an error with vetoExecution: true propagates and stops later handlers', async () => {
+    const calls: string[] = [];
+    const veto = Object.assign(new Error('rate limited'), { vetoExecution: true });
+    onBeforeExecute(() => { calls.push('first'); });
+    onBeforeExecute(() => { throw veto; });
+    onBeforeExecute(() => { calls.push('third'); });
+
+    await expect(emitHook('onBeforeExecute', { command: 'test/cmd', args: {} })).rejects.toBe(veto);
+    expect(calls).toEqual(['first']);
+  });
+
+  it('a veto flag on onAfterExecute is still isolated', async () => {
+    onAfterExecute(() => { throw Object.assign(new Error('late'), { vetoExecution: true }); });
+    await expect(emitHook('onAfterExecute', { command: 'test/cmd', args: {} }, null)).resolves.toBeUndefined();
+  });
+
+  it('only a literal true counts as a veto', async () => {
+    onBeforeExecute(() => { throw Object.assign(new Error('x'), { vetoExecution: 'yes' }); });
+    await expect(emitHook('onBeforeExecute', { command: 'test/cmd', args: {} })).resolves.toBeUndefined();
+  });
+});
+
 describe('no-op when no hooks registered', () => {
   it('emitHook with no registered hooks does nothing', async () => {
     // Should not throw
