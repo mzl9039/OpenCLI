@@ -205,6 +205,55 @@ cli({
           }];
         }
 
+        // Newer search pages render videos as lockupViewModel instead of videoRenderer.
+        function fromVideoLockup(lockup) {
+          const meta = lockup?.metadata?.lockupMetadataViewModel;
+          const rows = meta?.metadata?.contentMetadataViewModel?.metadataRows || [];
+          const byline = rows.find(row => row?.lockupContentMetadataRowExtension?.contentType === 'METADATA_ROW_CONTENT_TYPE_BYLINE') || rows[0];
+          const parts = byline?.metadataParts || [];
+          const stack = parts.find(part => part?.avatarStack)?.avatarStack?.avatarStackViewModel;
+          const texts = parts.filter(part => part?.text).map(part => readText(part.text));
+          const channel = stack ? readText(stack.text) : (texts.shift() || '');
+          const videoId = lockup?.contentId || '';
+          const badge = (lockup?.contentImage?.thumbnailViewModel?.overlays || [])
+            .map(overlay => overlay?.thumbnailBottomOverlayViewModel?.badges?.[0]?.thumbnailBadgeViewModel?.text)
+            .find(Boolean) || '';
+          const avatars = meta?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
+          return [videoId, {
+            title: readText(meta?.title),
+            channel,
+            channel_avatar: avatars[avatars.length - 1]?.url || '',
+            video_id: videoId,
+            views: texts[0] || '',
+            duration: badge || 'LIVE',
+            published: texts[1] || '',
+            url: videoId ? 'https://www.youtube.com/watch?v=' + videoId : '',
+          }];
+        }
+
+        function fromChannelLockup(lockup) {
+          const meta = lockup?.metadata?.lockupMetadataViewModel;
+          const rows = meta?.metadata?.contentMetadataViewModel?.metadataRows || [];
+          const texts = rows
+            .filter(row => row?.lockupContentMetadataRowExtension?.contentType !== 'METADATA_ROW_CONTENT_TYPE_DESCRIPTION')
+            .flatMap(row => (row?.metadataParts || []).map(part => readText(part?.text)))
+            .filter(Boolean);
+          const handle = texts.find(text => text.startsWith('@')) || '';
+          const browse = lockup?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint;
+          const channelId = lockup?.contentId || browse?.browseId || '';
+          const avatars = lockup?.contentImage?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
+          return [channelId, {
+            title: readText(meta?.title),
+            channel: handle,
+            channel_avatar: avatars[avatars.length - 1]?.url || '',
+            video_id: '',
+            views: texts.find(text => !text.startsWith('@')) || '',
+            duration: 'CHANNEL',
+            published: '',
+            url: absoluteUrl(browse?.canonicalBaseUrl || (channelId ? '/channel/' + channelId : '')),
+          }];
+        }
+
         function fromPlaylistLockup(lockup) {
           const metadata = lockup?.metadata?.lockupMetadataViewModel;
           const parts = (metadata?.metadata?.contentMetadataViewModel?.metadataRows || [])
@@ -246,11 +295,13 @@ cli({
             if (!value || typeof value !== 'object') return;
             if (!resultType || resultType === 'video') {
               if (value.videoRenderer?.videoId) push(fromVideo(value.videoRenderer));
+              if (value.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') push(fromVideoLockup(value.lockupViewModel));
             } else if (resultType === 'shorts') {
               if (value.reelItemRenderer?.videoId) push(fromLegacyShort(value.reelItemRenderer));
               if (value.shortsLockupViewModel) push(fromShortLockup(value.shortsLockupViewModel));
             } else if (resultType === 'channel') {
               if (value.channelRenderer) push(fromChannel(value.channelRenderer));
+              if (value.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_CHANNEL') push(fromChannelLockup(value.lockupViewModel));
             } else if (resultType === 'playlist') {
               if (value.playlistRenderer) push(fromPlaylist(value.playlistRenderer));
               if (value.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST') {

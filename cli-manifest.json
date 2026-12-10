@@ -2823,7 +2823,7 @@
     "site": "bilibili",
     "name": "favorite",
     "description": "我的收藏夹",
-    "access": "write",
+    "access": "read",
     "domain": "www.bilibili.com",
     "strategy": "cookie",
     "browser": true,
